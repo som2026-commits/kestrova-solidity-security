@@ -23,5 +23,7 @@
     "usdc",
     "vulnerability",
     "x402"
-  ]
+  ],
+  "icon": ".claude-plugin/icon.png",
+  "privacyPolicyUrl": "https://kestrova.dev/privacy"
 }
