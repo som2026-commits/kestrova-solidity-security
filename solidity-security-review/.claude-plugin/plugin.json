@@ -25,5 +25,10 @@
     "x402"
   ],
   "icon": ".claude-plugin/icon.png",
-  "privacyPolicyUrl": "https://kestrova.dev/privacy"
+  "privacyPolicyUrl": "https://kestrova.dev/privacy",
+  "displayName": "Kestrova Solidity Security Review",
+  "repository": "https://github.com/som2026-commits/kestrova-solidity-security",
+  "supportUrl": "https://kestrova.dev/support",
+  "documentationUrl": "https://kestrova.dev/documentation",
+  "termsOfServiceUrl": "https://kestrova.dev/terms"
 }
