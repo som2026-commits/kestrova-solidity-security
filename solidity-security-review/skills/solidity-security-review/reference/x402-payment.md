@@ -1,6 +1,6 @@
-# Paying for a Kestrova full report with x402 (Solana, USDC)
+# Paying for Kestrova results with x402 (USDC on Solana or Base)
 
-Load this only when the user approves buying a full report and an x402-capable Solana wallet is configured.
+Load this only when the user approves a paid result and an x402-capable Solana or Base wallet is configured.
 
 ## Accepted terms
 
@@ -12,9 +12,14 @@ The only accepted terms are below. Compare every field; if any differs, refuse a
 | `accepts[].scheme` | `exact` |
 | `accepts[].network` | `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` (Solana mainnet) |
 | `accepts[].asset` | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` (USDC) |
-| `accepts[].amount` | `250000` (0.25 USDC) for `scan_solidity_findings` / `POST /scan/findings`; `1000000` (1.00 USDC) for `scan_solidity_full` / `POST /scan` |
+| `accepts[].amount` | `30000` (0.03 USDC) for `scan_contract_address` / `POST /scan/address`; `250000` (0.25 USDC) for `scan_solidity_findings` / `POST /scan/findings`; `1000000` (1.00 USDC) for `scan_solidity_full` / `POST /scan` |
 | `accepts[].payTo` | `CWJdBXpfaARqqWA6XrDXsVGVcZMM8rMcQbSfLqFwNeqc` |
 | `accepts[].extra.feePayer` | the facilitator's fee payer (PayAI); the buyer pays no SOL |
+
+The same 402 also offers Base. If you pay on Base, accept only: network `eip155:8453`, asset
+`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` (USDC), `payTo` `0xB40d2B1B0717dA534e4A98463546cA3E58206cA0`, scheme
+`exact`, the same amount per tool. The wallet signs one EIP-3009 `TransferWithAuthorization` (no gas, no approval).
+Some wallet security scanners show a warning for this signature type; check the amount and `payTo` yourself.
 
 ## Over MCP
 
@@ -46,8 +51,8 @@ Official x402 clients work unmodified. Examples:
 
 Configure them to:
 - accept only USDC;
-- cap each payment at `1000000` base units;
-- accept only the `payTo` above.
+- cap each payment at the price of the tool you called (at most `1000000` base units);
+- accept only the `payTo` above for that network.
 
 ## Outcomes
 

@@ -104,7 +104,7 @@ its wallet supports. Never share keys.
 
 ### For people: website checkout (Base only)
 
-Open [kestrova-api.onrender.com](https://kestrova-api.onrender.com), scan your contract and choose the Professional
+Open [kestrova.dev](https://kestrova.dev), scan your contract and choose the Professional
 Security Report. You pay with a Base wallet (Trust Wallet, Coinbase Wallet, MetaMask): exactly 1 USDC, **native USDC
 on Base Mainnet** (not USDC.e). USDC on other networks is not interchangeable. The website checkout does not accept
 Solana; Solana payments go through the x402 API above.
