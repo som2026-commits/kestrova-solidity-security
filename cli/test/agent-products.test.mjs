@@ -1,4 +1,4 @@
-// SARIF conversion and the AgentKit / Solana Agent Kit adapters (payment cap, never pays by default).
+// SARIF conversion and the AgentKit / Solana Agent Kit / ElizaOS adapters (payment cap, never pays by default).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -8,7 +8,8 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { main } from "../bin/kestrova-scan.mjs";
 import { toSarif } from "../lib/sarif.mjs";
-import { contractRiskCheck, contractRiskPreview, paidCall } from "../../integrations/agent-frameworks/core.mjs";
+import { PUBLISHED_TERMS, contractRiskPreview, contractRiskVerdict, paidCall } from "../../integrations/agent-frameworks/core.mjs";
+import { createKestrovaElizaPlugin, targetFrom } from "../../integrations/agent-frameworks/elizaos.mjs";
 import { createKestrovaActionProvider } from "../../integrations/agent-frameworks/agentkit.mjs";
 import { createKestrovaPlugin } from "../../integrations/agent-frameworks/solana-agent-kit.mjs";
 
@@ -40,22 +41,25 @@ test("SARIF 2.1.0: rules, levels, regions, fingerprints; address-risk own-code f
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "out.sarif"), "utf8")).runs[0].results.length, 2);
 });
 
-// Stand-in service: free preview, and a paid route that requires a payment header (402 + offer otherwise).
-async function service() {
+// Stand-in service: free preview, and paid routes that require a payment header (402 + offer otherwise).
+const SOL = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+const MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+async function service({ payTo = PUBLISHED_TERMS[SOL].payTo } = {}) {
   const seen = [];
-  const offer = (amount) => Buffer.from(JSON.stringify({ x402Version: 2, accepts: [{ scheme: "exact",
-    network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", amount, payTo: "CWJdBX", asset: "EPjF" }] })).toString("base64");
+  const offer = (amount) => Buffer.from(JSON.stringify({ x402Version: 2, accepts: [
+    { scheme: "exact", network: SOL, amount, payTo, asset: PUBLISHED_TERMS[SOL].asset },
+    { scheme: "exact", network: "eip155:8453", amount, ...PUBLISHED_TERMS["eip155:8453"] }] })).toString("base64");
   const srv = http.createServer((req, res) => {
     let body = ""; req.on("data", (c) => { body += c; });
     req.on("end", () => {
-      seen.push({ url: req.url, headers: req.headers });
+      seen.push({ url: req.url, headers: req.headers, body });
       const route = req.url.split("?")[0];
-      if (route === "/risk/address/preview") { res.writeHead(200); res.end(JSON.stringify({ verified: true, privileges: [] })); return; }
-      if (route === "/risk/address" || route === "/scan/highlights") {
+      if (route === "/preview/address") { res.writeHead(200); res.end(JSON.stringify({ counts: { Low: 1 } })); return; }
+      if (route === "/verdict/address" || route === "/scan/findings") {
         if (!req.headers["payment-signature"]) {
-          res.writeHead(402, { "payment-required": offer(route === "/risk/address" ? "50000" : "100000") }); res.end("{}"); return;
+          res.writeHead(402, { "payment-required": offer(route === "/verdict/address" ? "10000" : "250000") }); res.end("{}"); return;
         }
-        res.writeHead(200); res.end(JSON.stringify({ verdict: "high" })); return;
+        res.writeHead(200); res.end(JSON.stringify({ verdict: "high", reasons: ["Permanent delegate is set"] })); return;
       }
       res.writeHead(404); res.end("{}");
     });
@@ -73,16 +77,53 @@ test("paid actions never pay by default; the cap is enforced before any payment;
   const s = await service();
   const paidCount = { n: 0 };
   try {
-    assert.equal((await contractRiskPreview({ chain: "base", address: TOKEN }, { url: s.url })).verified, true);
-    let r = await contractRiskCheck({ chain: "base", address: TOKEN }, { url: s.url });
-    assert.equal(r.paid, false); assert.equal(r.priceUsd, 0.05); assert.match(r.message, /payment not configured/);
-    r = await contractRiskCheck({ chain: "base", address: TOKEN }, { url: s.url, paymentFetch: fakePaymentFetch(paidCount) });
+    assert.deepEqual((await contractRiskPreview({ chain: "base", address: TOKEN }, { url: s.url })).counts, { Low: 1 });
+    let r = await contractRiskVerdict({ chain: "base", address: TOKEN }, { url: s.url });
+    assert.equal(r.paid, false); assert.equal(r.priceUsd, 0.01); assert.match(r.message, /payment not configured/);
+    r = await contractRiskVerdict({ chain: "base", address: TOKEN }, { url: s.url, paymentFetch: fakePaymentFetch(paidCount) });
     assert.equal(r.paid, false); assert.match(r.message, /above maxPaymentUsd 0/); assert.equal(paidCount.n, 0);
-    r = await paidCall("/scan/highlights", { sources: {} }, { url: s.url, paymentFetch: fakePaymentFetch(paidCount), maxPaymentUsd: 0.05 });
-    assert.equal(r.paid, false); assert.equal(paidCount.n, 0);                     // 0.10 > 0.05 cap
-    r = await contractRiskCheck({ chain: "base", address: TOKEN }, { url: s.url, paymentFetch: fakePaymentFetch(paidCount), maxPaymentUsd: 0.05 });
+    r = await paidCall("/scan/findings", { sources: {} }, { url: s.url, paymentFetch: fakePaymentFetch(paidCount), maxPaymentUsd: 0.05 });
+    assert.equal(r.paid, false); assert.equal(paidCount.n, 0);                     // 0.25 > 0.05 cap
+    r = await contractRiskVerdict({ chain: "solana", address: MINT }, { url: s.url, paymentFetch: fakePaymentFetch(paidCount), maxPaymentUsd: 0.01 });
     assert.equal(r.paid, true); assert.equal(r.result.verdict, "high"); assert.equal(paidCount.n, 1);
-    assert.ok(s.seen.every((x) => x.headers["payment-signature"] !== "test" || x.url.startsWith("/risk/address?")));
+    assert.deepEqual(JSON.parse(s.seen.at(-1).body), { chain: "solana", address: MINT });
+    assert.ok(s.seen.every((x) => x.headers["payment-signature"] !== "test" || x.url.startsWith("/verdict/address?")));
+  } finally { await s.close(); }
+});
+
+test("an offer to any recipient other than Kestrova's published one is never paid", async () => {
+  const s = await service({ payTo: "AttackerAddr1111111111111111111111111111111" });
+  const paidCount = { n: 0 };
+  try {
+    const r = await contractRiskVerdict({ chain: "base", address: TOKEN }, { url: s.url, paymentFetch: fakePaymentFetch(paidCount), maxPaymentUsd: 1 });
+    assert.equal(r.paid, false); assert.match(r.message, /not Kestrova's published/); assert.equal(paidCount.n, 0);
+  } finally { await s.close(); }
+});
+
+test("ElizaOS: plugin/action shape; address from parameters or text; high verdict asks the user", async () => {
+  assert.deepEqual(targetFrom(`check ${MINT} please`), { chain: "solana", address: MINT });
+  assert.deepEqual(targetFrom(`approve ${TOKEN} on arbitrum?`), { chain: "arbitrum", address: TOKEN });
+  assert.equal(targetFrom("no address here"), null);
+  assert.equal(targetFrom("", { chain: "solana", address: TOKEN }), null);
+  const s = await service();
+  const paidCount = { n: 0 };
+  try {
+    const plugin = createKestrovaElizaPlugin({ url: s.url, paymentFetch: fakePaymentFetch(paidCount), maxPaymentUsd: 0.01 });
+    assert.equal(plugin.name, "kestrova"); assert.ok(plugin.description);
+    const [a] = plugin.actions;
+    assert.ok(a.name && a.description && Array.isArray(a.similes) && Array.isArray(a.parameters));
+    assert.equal(typeof a.validate, "function"); assert.equal(await a.validate({}, { content: { text: "hi" } }), true);
+    assert.ok(a.examples.every((ex) => ex.every((m) => m.name && m.content && typeof m.content.text === "string")));
+    const said = [];
+    const res = await a.handler({}, { content: { text: "buy it" } }, undefined, { parameters: { chain: "solana", address: MINT } },
+                                async (c) => { said.push(c.text); return []; });
+    assert.equal(res.success, true); assert.equal(res.values.kestrovaVerdict, "high"); assert.equal(paidCount.n, 1);
+    assert.match(said[0], /HIGH/); assert.match(said[0], /confirm with the user/); assert.match(said[0], /does not mean safe/);
+    const none = await a.handler({}, { content: { text: "hello" } }, undefined, {}, undefined);
+    assert.equal(none.success, false); assert.equal(paidCount.n, 1);
+    const unpaid = createKestrovaElizaPlugin({ url: s.url }).actions[0];
+    const r2 = await unpaid.handler({}, { content: { text: `check ${MINT}` } });
+    assert.equal(r2.success, false); assert.match(r2.text, /payment not configured/);
   } finally { await s.close(); }
 });
 
@@ -102,13 +143,14 @@ test("AgentKit: real customActionProvider registers 4 actions with zod schemas; 
     const provider = createKestrovaActionProvider({ customActionProvider, z }, { url: s.url });
     const actions = provider.getActions({});
     const names = actions.map((a) => a.name);
-    assert.ok(["kestrova_contract_risk_preview", "kestrova_contract_risk_check", "kestrova_solidity_preview",
-               "kestrova_solidity_highlights"].every((n) => names.some((x) => x.endsWith(n))), names.join(","));
+    assert.ok(["kestrova_contract_risk_preview", "kestrova_contract_risk_verdict", "kestrova_solidity_preview",
+               "kestrova_solidity_findings"].every((n) => names.some((x) => x.endsWith(n))), names.join(","));
     const preview = actions.find((a) => a.name.endsWith("kestrova_contract_risk_preview"));
-    assert.equal(JSON.parse(await preview.invoke({ chain: "base", address: TOKEN })).verified, true);
-    const paidAct = actions.find((a) => a.name.endsWith("kestrova_contract_risk_check"));
+    assert.deepEqual(JSON.parse(await preview.invoke({ chain: "base", address: TOKEN })).counts, { Low: 1 });
+    const paidAct = actions.find((a) => a.name.endsWith("kestrova_contract_risk_verdict"));
     assert.equal(JSON.parse(await paidAct.invoke({ chain: "base", address: TOKEN })).paid, false);
     assert.equal(paidAct.schema.safeParse({ chain: "base", address: "nope" }).success, false);
+    assert.equal(paidAct.schema.safeParse({ chain: "solana", address: MINT }).success, true);
   } finally { globalThis.fetch = realFetch; await s.close(); }
 });
 
@@ -127,7 +169,7 @@ test("Solana Agent Kit: plugin shape matches the Plugin/Action interfaces; handl
     }
     const res = await plugin.actions[0].handler({}, { chain: "base", address: TOKEN });
     assert.equal(res.status, "success");
-    const paid = await plugin.methods.kestrovaContractRiskCheck({ chain: "base", address: TOKEN });
+    const paid = await plugin.methods.kestrovaContractRiskVerdict({ chain: "solana", address: MINT });
     assert.equal(paid.paid, false);
   } finally { await s.close(); }
 });

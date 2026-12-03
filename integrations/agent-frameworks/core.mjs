@@ -1,12 +1,24 @@
-// Framework-agnostic Kestrova client for autonomous agents (used by the AgentKit and Solana Agent Kit adapters).
+// Framework-agnostic Kestrova client for autonomous agents (used by the AgentKit, Solana Agent Kit and ElizaOS adapters).
 //
 // Payment safety: this module never holds keys and never signs. Paid calls happen ONLY when the agent developer
 // passes BOTH an x402-capable `paymentFetch` (e.g. a fetch wrapped by their own x402 client and wallet) AND a
-// `maxPaymentUsd` cap; the price in the server's 402 offer is checked against the cap BEFORE paymentFetch is called.
-// Without them, paid actions return the price and how to enable payment, and nothing is paid.
-export const DEFAULT_URL = "https://kestrova-api.onrender.com";
-export const VERSION = "0.1.0";
+// `maxPaymentUsd` cap. Before paymentFetch is called, the server's 402 offer is checked: every offered rail must be
+// Kestrova's published USDC recipient on Base or Solana and fit the cap. Otherwise nothing is paid.
+export const DEFAULT_URL = "https://kestrova.dev";
+export const VERSION = "0.2.0";
 const UA = `kestrova-agent-tools/${VERSION}`;
+
+// The only payment terms these adapters will let a paymentFetch pay (network -> USDC asset and Kestrova recipient).
+export const PUBLISHED_TERMS = {
+  "eip155:8453": { asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0xB40d2B1B0717dA534e4A98463546cA3E58206cA0" },
+  "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp": { asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                                               payTo: "CWJdBXpfaARqqWA6XrDXsVGVcZMM8rMcQbSfLqFwNeqc" },
+};
+
+export const CHAINS = ["base", "ethereum", "bnb", "arbitrum", "optimism", "polygon"];
+export const VERDICT_CHAINS = [...CHAINS, "solana"];
+export const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+export const ANY_ADDRESS = /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/;
 
 export class KestrovaError extends Error {
   constructor(message, status, body) { super(message); this.status = status; this.body = body; }
@@ -30,35 +42,52 @@ function offerOf(res) {
   try { return JSON.parse(Buffer.from(h, "base64").toString("utf8")); } catch { return null; }
 }
 
-/** Free: verified?, proxy?, privileged controls of a deployed EVM contract. */
-export async function contractRiskPreview({ chain, address }, { url, fetchImpl = fetch, tag = "agent" } = {}) {
-  const { res, json, text } = await call(fetchImpl, url, "/risk/address/preview", { chain, address }, tag);
+/** True only for Kestrova's published USDC recipient on Base or Solana mainnet. */
+export function isPublishedTerm(a) {
+  const t = PUBLISHED_TERMS[a?.network];
+  if (!t || a.scheme !== "exact") return false;
+  const evm = String(a.network).startsWith("eip155:");
+  const same = (x, y) => (evm ? String(x).toLowerCase() === y.toLowerCase() : String(x) === y);
+  return same(a.asset, t.asset) && same(a.payTo, t.payTo);
+}
+
+function fail(json, text, status) {
+  return new KestrovaError((json && (json.error || json.detail)) || text.slice(0, 200), status, json);
+}
+
+/** Free: Slither preview of a deployed EVM contract's verified source (severity counts, one example finding). */
+export async function contractRiskPreview({ chain = "base", address }, { url, fetchImpl = fetch, tag = "agent" } = {}) {
+  const { res, json, text } = await call(fetchImpl, url, "/preview/address", { chain, address }, tag);
   if (res.status === 200 && json) return json;
-  throw new KestrovaError((json && json.error) || text.slice(0, 200), res.status, json);
+  throw fail(json, text, res.status);
 }
 
 /** Free: Slither preview of Solidity sources (severity counts + High/Medium detector names). */
 export async function solidityPreview({ sources }, { url, fetchImpl = fetch, tag = "agent" } = {}) {
   const { res, json, text } = await call(fetchImpl, url, "/preview", { sources }, tag);
   if (res.status === 200 && json) return json;
-  throw new KestrovaError((json && (json.error || json.detail)) || text.slice(0, 200), res.status, json);
+  throw fail(json, text, res.status);
 }
 
 /**
- * Paid x402 call with a hard price cap. Returns {paid:false, ...} without paying when payment is not configured or
- * the offer exceeds the cap; {paid:true, result} on success; never retries a payment.
+ * Paid x402 call with pinned terms and a hard price cap. Returns {paid:false, ...} without paying when payment is
+ * not configured, the offer is not Kestrova's published terms, or it exceeds the cap; {paid:true, result} on
+ * success; never retries a payment.
  */
 export async function paidCall(path, body, { url, fetchImpl = fetch, paymentFetch, maxPaymentUsd = 0, tag = "agent" } = {}) {
   const probe = await call(fetchImpl, url, path, body, tag);
   if (probe.res.status !== 402) {
     if (probe.res.ok) return { paid: false, result: probe.json };
-    throw new KestrovaError((probe.json && (probe.json.error || probe.json.detail)) || probe.text.slice(0, 200), probe.res.status, probe.json);
+    throw fail(probe.json, probe.text, probe.res.status);
   }
   const offer = offerOf(probe.res);
-  const amounts = (offer?.accepts || []).map((a) => Number(a.amount)).filter((n) => Number.isFinite(n) && n > 0);
-  if (!amounts.length) throw new KestrovaError("402 without a readable payment offer", 402);
+  const accepts = offer?.accepts || [];
+  const amounts = accepts.map((a) => Number(a.amount)).filter((n) => Number.isFinite(n) && n > 0);
+  if (!amounts.length || amounts.length !== accepts.length) throw new KestrovaError("402 without a readable payment offer", 402);
   const priceUsd = Math.max(...amounts) / 1e6;                       // every offered rail must fit the cap
-  const terms = (offer.accepts || []).map((a) => ({ network: a.network, amount: a.amount, payTo: a.payTo, asset: a.asset }));
+  const terms = accepts.map((a) => ({ network: a.network, amount: a.amount, payTo: a.payTo, asset: a.asset }));
+  if (!accepts.every(isPublishedTerm))
+    return { paid: false, priceUsd, terms, message: "the payment offer is not Kestrova's published USDC terms on Base or Solana; not paid" };
   if (typeof paymentFetch !== "function")
     return { paid: false, priceUsd, terms, message: "payment not configured: pass an x402 paymentFetch (your own wallet) and maxPaymentUsd to enable this paid action" };
   if (!(priceUsd <= Number(maxPaymentUsd)))
@@ -72,31 +101,35 @@ export async function paidCall(path, body, { url, fetchImpl = fetch, paymentFetc
   if (res.ok) return { paid: true, priceUsd, result: json };
   // Not charged on errors (the service only settles successful results); never retry a payment automatically.
   return { paid: false, priceUsd, status: res.status, error: (json && (json.error || json.status)) || text.slice(0, 200),
-           recovery: json && json.recovery ? `${base(url)}${json.recovery.replace(/^POST /, "")}` : undefined };
+           doNotPayAgain: res.status === 202 || res.status === 409 || undefined,
+           recovery: json && json.recovery ? `${base(url)}${String(json.recovery).replace(/^POST /, "")}` : undefined };
 }
 
-/** Paid ($0.05): explained high/medium/low verdict for a deployed contract. Unverified contracts are not charged. */
-export function contractRiskCheck({ chain, address }, opts = {}) {
-  return paidCall("/risk/address", { chain, address }, opts);
+/** Paid (0.01 USDC): low/medium/high risk verdict for a deployed EVM contract or a Solana token mint / program. */
+export function contractRiskVerdict({ chain = "base", address }, opts = {}) {
+  return paidCall("/verdict/address", { chain, address }, opts);
 }
 
-/** Paid ($0.10): High/Medium Slither findings with file and lines for Solidity sources. */
-export function solidityHighlights({ sources }, opts = {}) {
-  return paidCall("/scan/highlights", { sources }, opts);
+/** Paid (0.25 USDC): every Slither finding with file and line for Solidity sources. */
+export function solidityFindings({ sources }, opts = {}) {
+  return paidCall("/scan/findings", { sources }, opts);
 }
 
-export const CHAINS = ["ethereum", "base", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "linea", "scroll",
-                       "sepolia", "base-sepolia"];
+// Names used by the 0.1 adapters.
+export const contractRiskCheck = contractRiskVerdict;
+export const solidityHighlights = solidityFindings;
 
 export const DESCRIPTIONS = {
-  riskPreview: "FREE. Before interacting with a deployed EVM contract (buy, approve, deposit), check whether its source "
-    + "is verified, whether it is an upgradeable proxy, and which privileged controls it has (mint, pause, blacklist, "
-    + "fee/limit setters, upgrade, owner/roles). Kestrova; automated analysis, not an audit.",
-  riskCheck: "PAID (0.05 USDC via x402, only if payment is configured with a spending cap). Explained high/medium/low "
-    + "risk verdict for a deployed EVM contract from its verified source, proxy, privileged controls and Slither "
-    + "findings. Unverified contracts are not charged. Use before sending funds to an unknown contract. Not an audit.",
+  riskPreview: "FREE. Slither preview of a deployed EVM contract's verified source (Base, Ethereum, BNB, Arbitrum, "
+    + "Optimism, Polygon): severity counts and one example finding. Kestrova; automated analysis, not an audit.",
+  riskVerdict: "PAID (0.01 USDC via x402 on Base or Solana, only if payment is configured with a spending cap). "
+    + "Call BEFORE buying a token, approving a spender, or calling or paying a contract: low/medium/high risk verdict "
+    + "with up to 5 reasons. EVM chains: Slither patterns, upgradeable proxy, owner powers (mint, pause, blacklist, "
+    + "fees), unverified source. Solana (token mint or program address): mint/freeze authority, Token-2022 permanent "
+    + "delegate, transfer fee or hook, frozen-by-default accounts, program upgrade authority. On 'high', stop and ask "
+    + "the user. 'low' does not mean safe: no honeypot, liquidity or rug-pull detection. Failed checks are not charged.",
   solidityPreview: "FREE. Slither preview of Solidity sources you wrote: severity counts and High/Medium detector "
     + "names. Include every imported file. Not an audit.",
-  solidityHighlights: "PAID (0.10 USDC via x402, only if payment is configured with a spending cap). High/Medium "
-    + "Slither findings with file and lines for Solidity sources. Not an audit.",
+  solidityFindings: "PAID (0.25 USDC via x402, only if payment is configured with a spending cap). Every Slither "
+    + "finding with detector, severity, file and line for Solidity sources. Not an audit.",
 };

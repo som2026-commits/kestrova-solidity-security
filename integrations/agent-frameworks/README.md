@@ -1,30 +1,26 @@
-# Kestrova for autonomous agents: Coinbase AgentKit and Solana Agent Kit
+# Kestrova for autonomous agents: Coinbase AgentKit, ElizaOS and Solana Agent Kit
 
-These are drop-in actions for agents that touch smart contracts. They use each framework's public extension API and
-are **not official integrations** of Coinbase or SendAI. Automated analysis, **not an audit**.
-
-> **Availability (November 2026):** only `kestrova_solidity_preview` works against the live service
-> (`https://kestrova-api.onrender.com`). The other three actions call endpoints (`/risk/address/preview`,
-> `/risk/address`, `/scan/highlights`) that are **not deployed**: they return an error and never charge. For a paid
-> line-level report today, use `POST /scan` (1 USDC via x402, Base or Solana).
+These are drop-in actions for agents that buy tokens, approve spenders or call contracts. They use each framework's
+public extension API and are **not official integrations** of Coinbase, elizaOS or SendAI. Automated analysis,
+**not an audit**. Service: `https://kestrova.dev` (all actions below are live).
 
 | Action | Cost | Use it |
 |---|---|---|
-| `kestrova_contract_risk_preview` | Free (rate-limited) | Before interacting with a contract: verified? proxy? which privileged controls (mint, pause, blacklist, fee/limit setters, upgrade, owner/roles)? |
-| `kestrova_contract_risk_check` | **0.05 USDC** (x402) | An explained `high` / `medium` / `low` verdict from verified source, proxy implementation, privileged controls and Slither findings. Unverified contracts are **not charged** |
+| `kestrova_contract_risk_verdict` | **0.01 USDC** (x402, Base or Solana) | Before buying a token, approving a spender, or calling or paying a contract: `low` / `medium` / `high` with up to 5 reasons. EVM chains: Slither patterns in the verified source, upgradeable proxy, owner powers (mint, pause, blacklist, fees), unverified source. **Solana** token mints and programs: mint/freeze authority, Token-2022 permanent delegate, transfer fee or hook, frozen-by-default accounts, program upgrade authority. Failed checks are not charged |
+| `kestrova_contract_risk_preview` | Free (rate-limited) | Slither preview of a deployed EVM contract's verified source: severity counts and one example finding |
 | `kestrova_solidity_preview` | Free | Severity counts and High/Medium detector names for Solidity the agent wrote |
-| `kestrova_solidity_highlights` | **0.10 USDC** (x402) | High/Medium findings with file and lines |
+| `kestrova_solidity_findings` | **0.25 USDC** (x402) | Every finding with file and line for Solidity the agent wrote |
 
-Supported contract chains: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, linea, scroll, sepolia and
-base-sepolia. Contract source comes from Sourcify.
+Chains: base, ethereum, bnb, arbitrum, optimism, polygon; the verdict also takes `solana`. `low` does not mean safe:
+no honeypot, liquidity or rug-pull detection.
 
 ## Payments are off unless you turn them on
 
 - Paid actions only pay when you pass **both** of these:
   - `paymentFetch`: a `fetch` wrapped by **your own** x402 client and wallet;
   - `maxPaymentUsd`: a spending cap.
-- Before paying, the price in the server's 402 offer is checked against the cap, and **every** offered rail must fit
-  it.
+- Before paying, the server's 402 offer is checked: **every** offered rail must be Kestrova's published USDC recipient
+  on Base or Solana mainnet and fit the cap. Anything else is never paid.
 - Without both, the action returns the price and how to enable payment. **Nothing is paid.**
 - A failed paid call (for example an unverified contract or the service being unavailable) isn't charged and is never
   retried automatically. If an outcome is unclear, it returns the recovery endpoint instead.
@@ -40,7 +36,7 @@ import { createKestrovaActionProvider } from "./integrations/agent-frameworks/ag
 const kestrova = createKestrovaActionProvider({ customActionProvider, z }, {
   // optional, to allow the paid actions:
   // paymentFetch: wrapFetchWithPayment(fetch, yourWalletAccount),   // your x402 client
-  // maxPaymentUsd: 0.05,
+  // maxPaymentUsd: 0.01,
 });
 const agentkit = await AgentKit.from({ walletProvider, actionProviders: [kestrova /*, ...*/] });
 ```
@@ -59,17 +55,33 @@ import { z } from "zod";
 import { createKestrovaPlugin } from "./integrations/agent-frameworks/solana-agent-kit.mjs";
 
 const agent = new SolanaAgentKit(wallet, rpcUrl, config).use(createKestrovaPlugin({ z }, {
-  // paymentFetch, maxPaymentUsd: 0.05   // optional; pays in USDC through your own x402 client
+  // paymentFetch, maxPaymentUsd: 0.01   // optional; pays in USDC through your own x402 client
 }));
-const preview = await agent.methods.kestrovaContractRiskPreview({ chain: "base", address: "0x..." });
+const verdict = await agent.methods.kestrovaContractRiskVerdict({ chain: "solana", address: "<token mint>" });
 ```
 
 The plugin follows the `Plugin` and `Action` interfaces of `solana-agent-kit` 2.0.10 (`name`, `methods`, `actions`
 with `similes`/`examples`/`schema`/`handler`, `initialize`).
 
+## ElizaOS
+
+```js
+import { createKestrovaElizaPlugin } from "./integrations/agent-frameworks/elizaos.mjs";
+
+const kestrova = createKestrovaElizaPlugin({
+  // optional, to allow the paid verdict:
+  // paymentFetch: wrapFetchWithPayment(fetch, yourX402Client),   // your wallet, Base or Solana USDC
+  // maxPaymentUsd: 0.01,
+});
+// character / runtime: plugins: [kestrova, ...]
+```
+
+One action, `KESTROVA_TOKEN_RISK_VERDICT` (similes `CHECK_TOKEN_RISK`, `RUG_CHECK`, ...). It takes `chain` and
+`address` parameters, or finds a 0x address or Solana mint in the message. On `high` it tells the agent to confirm with
+the user before buying, approving or paying. Type-checked against `@elizaos/core` 2.0.5 (`Plugin` / `Action`).
+
 ## Example agent policy
 
-> Before approving, buying or depositing into a contract you have not used before, call
-> `kestrova_contract_risk_preview`. If it is unverified, upgradeable, or has blacklist or fee controls, call
-> `kestrova_contract_risk_check` (0.05 USDC, within the configured cap) and do not proceed on a `high` verdict without
-> the user's confirmation.
+> Before buying a token or approving a contract you have not used before, call `kestrova_contract_risk_verdict`
+> (0.01 USDC, within the configured cap). On `high`, do not proceed without the user's confirmation. `low` is not a
+> guarantee.

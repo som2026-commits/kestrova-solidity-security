@@ -45,10 +45,10 @@ npx kestrova-scan                       # free preview of src/ (Foundry) or cont
   - an MCP setup check that never pays.
 - **Examples:** [examples/foundry-vault](examples/foundry-vault), [examples/hardhat-token](examples/hardhat-token).
 
-- **Autonomous agents** (Coinbase AgentKit, Solana Agent Kit):
-  [integrations/agent-frameworks](integrations/agent-frameworks/README.md). Only the free Solidity preview action works
-  against the live service today; the contract-risk and highlights actions call endpoints that are **not deployed**
-  (they fail without charging). Payments are off unless you set a wallet client and a cap.
+- **Autonomous agents** (Coinbase AgentKit, ElizaOS, Solana Agent Kit):
+  [integrations/agent-frameworks](integrations/agent-frameworks/README.md). A 0.01 USDC contract / token risk verdict
+  (EVM chains and Solana tokens) to call before buying or approving, plus free previews. Payments are off unless you
+  set your own x402 wallet client and a cap.
 - **Accuracy:** [docs/ACCURACY.md](docs/ACCURACY.md) (SmartBugs-curated benchmark). **SARIF:**
   `kestrova-scan --to-sarif report.json` for GitHub code scanning.
 

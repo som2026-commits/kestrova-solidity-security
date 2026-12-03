@@ -2,22 +2,25 @@
 //   import { z } from "zod";
 //   import { createKestrovaPlugin } from "./solana-agent-kit.mjs";
 //   const agent = new SolanaAgentKit(wallet, rpcUrl, config).use(createKestrovaPlugin({ z },
-//       { paymentFetch /* optional: x402-wrapped fetch using YOUR Solana wallet */, maxPaymentUsd: 0.05 }));
-//   await agent.methods.kestrovaContractRiskPreview({ chain: "base", address: "0x..." });
+//       { paymentFetch /* optional: x402-wrapped fetch using YOUR Solana wallet */, maxPaymentUsd: 0.01 }));
+//   await agent.methods.kestrovaContractRiskVerdict({ chain: "solana", address: "<token mint>" });
 // Without paymentFetch + maxPaymentUsd the paid actions only report the price; nothing is ever paid.
-import { CHAINS, DESCRIPTIONS, contractRiskCheck, contractRiskPreview, solidityHighlights, solidityPreview } from "./core.mjs";
+import { ANY_ADDRESS, CHAINS, DESCRIPTIONS, EVM_ADDRESS, VERDICT_CHAINS, contractRiskPreview, contractRiskVerdict,
+  solidityFindings, solidityPreview } from "./core.mjs";
 
 export function createKestrovaPlugin({ z }, opts = {}) {
   const o = { ...opts, tag: "solana-agent-kit" };
-  const target = z.object({ chain: z.enum(CHAINS), address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) });
+  const evmTarget = z.object({ chain: z.enum(CHAINS), address: z.string().regex(EVM_ADDRESS) });
+  const verdictTarget = z.object({ chain: z.enum(VERDICT_CHAINS), address: z.string().regex(ANY_ADDRESS) });
   const sources = z.object({ sources: z.record(z.string(), z.string()) });
   const methods = {
-    kestrovaContractRiskPreview: (input) => contractRiskPreview(target.parse(input), o),
-    kestrovaContractRiskCheck: (input) => contractRiskCheck(target.parse(input), o),
+    kestrovaContractRiskPreview: (input) => contractRiskPreview(evmTarget.parse(input), o),
+    kestrovaContractRiskVerdict: (input) => contractRiskVerdict(verdictTarget.parse(input), o),
     kestrovaSolidityPreview: (input) => solidityPreview(sources.parse(input), o),
-    kestrovaSolidityHighlights: (input) => solidityHighlights(sources.parse(input), o),
+    kestrovaSolidityFindings: (input) => solidityFindings(sources.parse(input), o),
   };
-  const example = { chain: "base", address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" };
+  const evmExample = { chain: "base", address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" };
+  const solExample = { chain: "solana", address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" };
   const action = (name, description, schema, method, similes, input, output) => ({
     name, similes, description, schema,
     examples: [[{ input, output, explanation: description.split(".")[0] }]],
@@ -30,15 +33,16 @@ export function createKestrovaPlugin({ z }, opts = {}) {
     name: "kestrova",
     methods,
     actions: [
-      action("KESTROVA_CONTRACT_RISK_PREVIEW", DESCRIPTIONS.riskPreview, target, "kestrovaContractRiskPreview",
-             ["is this contract safe", "check contract before buying", "contract privileges"], example,
-             { verified: true, proxy: { isProxy: true }, privileges: [{ kind: "pause" }] }),
-      action("KESTROVA_CONTRACT_RISK_CHECK", DESCRIPTIONS.riskCheck, target, "kestrovaContractRiskCheck",
-             ["contract risk verdict", "is this token a honeypot"], example, { paid: true, result: { verdict: "medium" } }),
+      action("KESTROVA_CONTRACT_RISK_PREVIEW", DESCRIPTIONS.riskPreview, evmTarget, "kestrovaContractRiskPreview",
+             ["scan deployed contract", "contract vulnerabilities"], evmExample, { counts: { Low: 9 } }),
+      action("KESTROVA_CONTRACT_RISK_VERDICT", DESCRIPTIONS.riskVerdict, verdictTarget, "kestrovaContractRiskVerdict",
+             ["check token before buying", "is this token risky", "token risk", "contract risk verdict",
+              "can the dev mint or freeze"], solExample,
+             { paid: true, result: { verdict: "medium", reasons: ["Mint authority is still set: the issuer can create more tokens."] } }),
       action("KESTROVA_SOLIDITY_PREVIEW", DESCRIPTIONS.solidityPreview, sources, "kestrovaSolidityPreview",
              ["scan my solidity", "check contract source"], { sources: { "A.sol": "pragma solidity ^0.8.20; contract A {}" } },
              { counts: { Informational: 1 }, detectors: [] }),
-      action("KESTROVA_SOLIDITY_HIGHLIGHTS", DESCRIPTIONS.solidityHighlights, sources, "kestrovaSolidityHighlights",
+      action("KESTROVA_SOLIDITY_FINDINGS", DESCRIPTIONS.solidityFindings, sources, "kestrovaSolidityFindings",
              ["solidity findings with lines"], { sources: { "A.sol": "pragma solidity ^0.8.20; contract A {}" } },
              { paid: true, result: { findings: [] } }),
     ],
