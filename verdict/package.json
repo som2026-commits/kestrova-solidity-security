@@ -1,0 +1,86 @@
+{
+  "name": "kestrova-verdict",
+  "version": "0.1.0",
+  "description": "Token and smart contract risk check for AI trading agents: low / medium / high verdict with reasons before buying a token or approving a contract. EVM chains and Solana (mint/freeze authority, Token-2022 permanent delegate, fees, hooks). 0.01 USDC per check via x402. Coinbase AgentKit, ElizaOS and Solana Agent Kit adapters. Not an audit.",
+  "author": "Kestrova <kestrova.security@gmail.com>",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.mjs"
+    },
+    "./core": {
+      "types": "./core.d.ts",
+      "default": "./core.mjs"
+    },
+    "./elizaos": {
+      "types": "./elizaos.d.ts",
+      "default": "./elizaos.mjs"
+    },
+    "./agentkit": {
+      "types": "./agentkit.d.ts",
+      "default": "./agentkit.mjs"
+    },
+    "./solana-agent-kit": {
+      "types": "./solana-agent-kit.d.ts",
+      "default": "./solana-agent-kit.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.mjs",
+    "index.d.ts",
+    "core.mjs",
+    "core.d.ts",
+    "elizaos.mjs",
+    "elizaos.d.ts",
+    "agentkit.mjs",
+    "agentkit.d.ts",
+    "solana-agent-kit.mjs",
+    "solana-agent-kit.d.ts",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "prepack": "node scripts/fix-modes.mjs"
+  },
+  "keywords": [
+    "ai-agent",
+    "trading-bot",
+    "token-risk",
+    "rug-check",
+    "rugcheck",
+    "token-security",
+    "smart-contract-security",
+    "solana",
+    "spl-token",
+    "token-2022",
+    "base",
+    "ethereum",
+    "evm",
+    "x402",
+    "usdc",
+    "elizaos",
+    "eliza-plugin",
+    "agentkit",
+    "solana-agent-kit",
+    "mcp",
+    "kestrova"
+  ],
+  "homepage": "https://kestrova.dev/developers#verdict",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/som2026-commits/kestrova-solidity-security.git",
+    "directory": "verdict"
+  },
+  "bugs": {
+    "email": "kestrova.security@gmail.com"
+  }
+}

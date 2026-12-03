@@ -4,6 +4,8 @@ These are drop-in actions for agents that buy tokens, approve spenders or call c
 public extension API and are **not official integrations** of Coinbase, elizaOS or SendAI. Automated analysis,
 **not an audit**. Service: `https://kestrova.dev` (all actions below are live).
 
+The code lives in the [`kestrova-verdict`](../../verdict/README.md) package (`verdict/`); the files here re-export it.
+
 | Action | Cost | Use it |
 |---|---|---|
 | `kestrova_contract_risk_verdict` | **0.01 USDC** (x402, Base or Solana) | Before buying a token, approving a spender, or calling or paying a contract: `low` / `medium` / `high` with up to 5 reasons. EVM chains: Slither patterns in the verified source, upgradeable proxy, owner powers (mint, pause, blacklist, fees), unverified source. **Solana** token mints and programs: mint/freeze authority, Token-2022 permanent delegate, transfer fee or hook, frozen-by-default accounts, program upgrade authority. Failed checks are not charged |
